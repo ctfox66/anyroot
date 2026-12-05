@@ -8,7 +8,6 @@ on:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
-  IMAGE_DH: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/anyroot
 
 jobs:
   build:
@@ -32,19 +31,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: |
-            ${{ env.IMAGE }}
-            ${{ env.IMAGE_DH }}
+          images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest
             type=sha,format=short
@@ -68,7 +59,6 @@ jobs:
             echo ""
             echo '```'
             echo "digest: ${{ steps.build.outputs.digest }}"
-            echo "dockerhub: ${{ env.IMAGE_DH }}:latest"
             echo "tags:"
             echo "${{ steps.meta.outputs.tags }}"
             echo '```'
