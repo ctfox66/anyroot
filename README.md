@@ -14,7 +14,7 @@
 ## 快速开始
 
 ```bash
-# 1. 构建
+# 1. 构建（或直接用 CI 产物）
 make build                       # 或 make buildx（amd64+arm64）
 
 # 2. 跑起来（用 Cloudflare Tunnel）
@@ -22,13 +22,44 @@ docker run -d --name box \
   -v boxdata:/data \
   -e CF_TUNNEL_TOKEN=<tunnel-token> \
   -e SSH_AUTHORIZED_KEYS="$(cat ~/.ssh/id_ed25519.pub)" \
-  anyroot:latest
+  ghcr.io/ctfox66/anyroot:latest
 
 # 3. 本地验证（不带 tunnel 也能用，直接映射端口）
 docker run -d --name box -p 2222:22 -v boxdata:/data \
-  -e SSH_AUTHORIZED_KEYS="$(cat ~/.ssh/id_ed25519.pub)" anyroot:latest
+  -e SSH_AUTHORIZED_KEYS="$(cat ~/.ssh/id_ed25519.pub)" ghcr.io/ctfox66/anyroot:latest
 ssh -p 2222 root@127.0.0.1
 ```
+
+## 镜像与 CI
+
+- 仓库：`github.com/ctfox66/anyroot`（public，默认分支 `main`）
+- CI：`.github/workflows/build.yml` → buildx 构建 `linux/amd64,linux/arm64`，推 `ghcr.io/ctfox66/anyroot:{latest,sha-xxxx}`
+- 镜像包已设为 **public**，可被 Railway / 任何平台匿名拉取
+
+## 当前线上实例（Railway + Cloudflare Tunnel）
+
+| 项 | 值 |
+|---|---|
+| Railway 项目 | `anyroot` `7291b4f1-3d86-4a51-ab4d-096114c6897a` |
+| 服务 | `anyroot` `aa3c82a5-42b9-4f54-bb5f-26a9ce971723`（镜像 `ghcr.io/ctfox66/anyroot:latest`） |
+| 卷 | `anyroot-volume` → `/data`，asia-southeast1（433 MB 可用） |
+| 限额 | 0.4 GB 内存 / 0.5 vCPU，Free 档强制 `sleepApplication=true` |
+| 入站端口 | **无**（TCP Proxy 已删除，只走 Tunnel） |
+| Cloudflare tunnel | `railway-anyroot` `557b8a99-a06d-413f-93ba-bc34e18a2db3`，healthy，ingress：`ssh-anyroot.ctfox.qzz.io → ssh://localhost:22` |
+| token | 只存在于 Railway 变量 `CF_TUNNEL_TOKEN` |
+
+连接方式（客户端需要有 `cloudflared`）：
+
+```bash
+ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfox.qzz.io
+# 或写进 ~/.ssh/config：
+# Host anyroot
+#   HostName ssh-anyroot.ctfox.qzz.io
+#   User root
+#   ProxyCommand cloudflared access ssh --hostname %h
+```
+
+> 目前该 hostname 没有套 Access 策略（Cloudflare 隧道 + 仅公钥登录）。需要身份认证时可加一个 Access SSH 应用 + 策略。
 
 ## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
 
