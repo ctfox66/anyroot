@@ -1,0 +1,4 @@
+#!/bin/sh
+# guest-shell —— 从宿主层进入 guest 交互 shell（救援/维护用）
+set -eu
+exec /usr/local/bin/guest-run /bin/sh -l

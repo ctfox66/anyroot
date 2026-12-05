@@ -1,0 +1,120 @@
+# anyroot
+
+把**完整 Linux 用户空间**放进持久卷，容器怎么重建都不丢 —— 通过 Cloudflare Tunnel 直连 SSH，不需要开放任何入站端口、不需要任何特权。
+
+```
+你的设备 ──► Cloudflare 边缘 ──► cloudflared（容器内，出站 443）
+                                      └─► 127.0.0.1:22 ──► proot guest sshd（/data/rootfs）
+```
+
+- 镜像 = `debian:bookworm-slim` 宿主层（proot + cloudflared + tini），**无状态**，随便重建（guest 是 Alpine）
+- guest rootfs **构建期就打好包**，首次启动只做解压（3–8 秒，不联网）
+- 卷上唯一真相：`/data/rootfs`（发行版）、`/data/home`（家目录）、`/data/workspace`、`/data/ssh`（host key）
+
+## 快速开始
+
+```bash
+# 1. 构建
+make build                       # 或 make buildx（amd64+arm64）
+
+# 2. 跑起来（用 Cloudflare Tunnel）
+docker run -d --name box \
+  -v boxdata:/data \
+  -e CF_TUNNEL_TOKEN=<tunnel-token> \
+  -e SSH_AUTHORIZED_KEYS="$(cat ~/.ssh/id_ed25519.pub)" \
+  anyroot:latest
+
+# 3. 本地验证（不带 tunnel 也能用，直接映射端口）
+docker run -d --name box -p 2222:22 -v boxdata:/data \
+  -e SSH_AUTHORIZED_KEYS="$(cat ~/.ssh/id_ed25519.pub)" anyroot:latest
+ssh -p 2222 root@127.0.0.1
+```
+
+## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
+
+1. Zero Trust → Networks → Tunnels → 新建 tunnel（Cloudflared 类型），复制 **token**
+2. 在该 tunnel 里加 Public Hostname：
+   - Subdomain/Domain：`ssh-xxx.example.com`
+   - Service：**SSH** → `localhost:22`
+3. （强烈建议）Access → Applications → 新建 **Self-hosted / SSH** 应用，绑定同一 hostname，加策略（邮箱 / 服务令牌 / 短时证书）
+4. 客户端连接：
+   ```bash
+   # A. 用 cloudflared 做 ProxyCommand（无需 WARP）
+   ssh -o ProxyCommand="cloudflared access ssh --hostname ssh-xxx.example.com" root@ssh-xxx.example.com
+
+   # B. WARP 客户端在线后，直接
+   ssh root@ssh-xxx.example.com
+
+   # C. 浏览器打开 hostname：Access 提供的网页 SSH 终端（应急最方便）
+   ```
+
+> 容器侧只认 `CF_TUNNEL_TOKEN`，ingress 规则全在 Dashboard，改规则不用重建镜像。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `VOLUME_DIR` | `/data` | 持久卷挂载点 |
+| `GUEST_DIR` | `$VOLUME_DIR/rootfs` | guest 发行版位置 |
+| `GUEST_TARBALL` | `/opt/guest-rootfs.tar.gz` | 镜像内置 rootfs 包（可换成自备的） |
+| `SSH_AUTHORIZED_KEYS` | 空 | 公钥，多行或 `\n` 分隔；支持追加多条 |
+| `AUTHORIZED_KEYS_FILE` | 空 | 从文件读取公钥（如 Secret 挂载） |
+| `SSH_PORT` | `22` | guest sshd 端口 |
+| `CF_TUNNEL_TOKEN` | 空 | 为空则不起 tunnel（改用平台端口/exec 进入） |
+| `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh |
+
+## 卷布局
+
+```
+/data/rootfs/        guest 发行版（apk 装的包都在这里）   ← RESET_ROOTFS 会重建
+/data/home/          guest 的 /root（软链），数据永不丢
+/data/workspace/     共享工作目录
+/data/ssh/           SSH host key（跨重建/重置指纹稳定）
+/data/.guest-version 引导版本标记
+```
+
+## 进 guest 维护（救援）
+
+```bash
+docker exec -it box /usr/local/bin/guest-shell      # 宿主层 → proot 进 guest
+docker exec -it box /bin/sh                         # 纯宿主层（cloudflared/proot 调试）
+```
+
+## 已实现的健壮性
+
+- **卷校验**：卷未挂载/不可写直接报错，不会把数据写进临时层（并有相同设备告警）
+- **幂等引导**：每一步先判断再执行，中断可续跑
+- **host key 持久化**：在 `/data/ssh`，重建、`RESET_ROOTFS` 后指纹都不变
+- **authorized_keys 去重**：环境变量 + 文件合并去重，永不为空时告警
+- **进程守护**：cloudflared 挂 → 指数退避重启；guest sshd 连续失败 5 次 → 容器退出交给平台重启
+- **proot 用 `-r` 而非 `-R`**：`-R` 会把宿主 `$HOME` 绑到 guest 的 `/root`，导致读到宿主文件（公钥串号 / 越权），已规避
+
+## 构建注意（踩过的坑）
+
+1. **宿主层不能用 Alpine**：Alpine v3.21 的 community 仓库已没有 `proot`（apk 报 `no such package`），所以宿主层用 `debian:bookworm-slim`（apt 有 proot，amd64/arm64 都有）。guest 仍然是 Alpine。
+2. **`apk --initdb -p /guest` 的两个前提**：目标空 root 里没有 `/etc/apk/repositories`（要显式 `--repository`）也没有签名公钥（要先 `cp -a /etc/apk/keys/.`），否则会 `UNTRUSTED signature` / 找不到包。
+3. **guest 默认包必须含 `alpine-base`**：否则 `/etc/passwd`、`/etc/alpine-release` 缺失，proot 里会报 `No user exists for uid 0`，ssh-keygen/sshd 全挂。
+
+## 已知限制
+
+- 宿主层用 Debian slim，镜像约 144 MB（cloudflared 40 MB + guest rootfs 13 MB + Debian 基础）
+
+- 共享宿主内核：不能 mount、不能 Docker-in-Docker、不能加载模块、无 systemd
+- proot 有 ptrace 开销（交互/服务无感，编译或重 IO 会慢一些）
+- 卷大小是硬约束（rootfs 30 MB 起，装多少算多少）
+- 删卷 = 一切归零；建议定期把 `/data/home` 备份出去
+- 需要 Cloudflare 域名 + Zero Trust 组织（免费版够用）
+
+## 目录
+
+```
+Dockerfile              # 三段式：guest rootfs 打包 → 宿主层 → 合并
+entrypoint.sh           # 卷校验 → 解包 → SSH 材料 → supervise
+supervise.sh            # cloudflared + guest sshd 守护
+guest-run               # proot 包装（执行 guest 内命令）
+guest-shell             # 交互进 guest
+guest/sshd_config       # guest 内 sshd 配置
+guest/motd              # 登录欢迎语
+tests/smoke.sh          # 冒烟测试（重启/重建/重置三重持久化）
+Makefile                # build / buildx / push / test
+```
