@@ -46,7 +46,7 @@ ARG TARGETARCH
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      proot ca-certificates curl tini bash tzdata \
+      proot procps ca-certificates curl tini bash tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && case "${TARGETARCH:-amd64}" in \
       amd64) CF=cloudflared-linux-amd64 ;; \
