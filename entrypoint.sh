@@ -113,10 +113,23 @@ if [ -f /opt/motd ]; then
     log "/etc/motd 已被自定义，跳过更新"
   fi
 fi
-if [ -f /opt/ai-readme.md ] && [ ! -f "$GUEST_HOME/readme.md" ]; then
-  cp -f /opt/ai-readme.md "$GUEST_HOME/readme.md"
-  chmod 644 "$GUEST_HOME/readme.md"
-  log "已写入使用须知 $GUEST_HOME/readme.md"
+# readme：首次写入；镜像升级时刷新；用户自己改过的就保留不动
+README_LAST="$VOLUME_DIR/.readme.last"
+if [ -f /opt/ai-readme.md ]; then
+  rd_new=$(sha256sum /opt/ai-readme.md | cut -d' ' -f1)
+  rd_cur=""
+  [ -f "$GUEST_HOME/readme.md" ] && rd_cur=$(sha256sum "$GUEST_HOME/readme.md" | cut -d' ' -f1)
+  rd_last=$(cat "$README_LAST" 2>/dev/null || true)
+  if [ ! -f "$README_LAST" ] || [ -z "$rd_cur" ] || [ "$rd_cur" = "$rd_last" ]; then
+    if [ "$rd_cur" != "$rd_new" ]; then
+      cp -f /opt/ai-readme.md "$GUEST_HOME/readme.md"
+      chmod 644 "$GUEST_HOME/readme.md"
+      log "已写入/更新使用须知 $GUEST_HOME/readme.md"
+    fi
+    printf '%s\n' "$rd_new" > "$README_LAST"
+  else
+    log "$GUEST_HOME/readme.md 已被自定义，跳过更新"
+  fi
 fi
 
 AUTH="$GUEST_HOME/.ssh/authorized_keys"
