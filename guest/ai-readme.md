@@ -45,30 +45,29 @@ apk add --no-cache <包名>        # 装在 /data/rootfs 里，重建不丢
 
 ## 4. 常驻服务（替代 systemd）
 
-**把前台脚本放进 `/data/services/`，容器启动时自动拉起并守护。**
+**把前台脚本放进 `/data/services/`，目录被持续监视（每 5 秒），增删改都即时生效，不需要重启容器。**
 
 ```bash
 cat > /data/services/10-myapp.sh <<'EOF'
 #!/bin/sh
 exec /opt/myapp/run.sh
 EOF
-chmod +x /data/services/10-myapp.sh
+chmod +x /data/services/10-myapp.sh      # 文件名排序即启动顺序
 ```
+
+| 你做什么 | 会发生什么（约 5 秒内） |
+|---|---|
+| 新建 `xxx.sh` | 自动拉起并守护 |
+| 修改 `xxx.sh` | 自动重启该服务（改代码后 `touch` 一下也行） |
+| 删除 `xxx.sh` | 自动停止 |
+| 改名为 `_xxx.sh` / `.xxx.sh` | 停止（用来临时禁用） |
 
 规则：
-- 只扫描 `/data/services/*.sh`（不递归），**按文件名排序**启动 → 用 `10-`、`20-` 控顺序
-- 文件名以 `_` 或 `.` 开头会被忽略（`_example.sh` 就是示例 + 临时禁用手段）
-- 必须是**前台**程序：nginx 用 `-g 'daemon off;'`、crond 用 `-f`，否则会被误判退出
+- 只扫描 `/data/services/*.sh`（不递归），按文件名排序启动 → 用 `10-`、`20-` 控顺序
+- 必须是**前台**程序：nginx 用 `-g 'daemon off;'`、crond 用 `-f`，否则会被误判退出（反复重启）
 - 崩溃自动重启：1s→2s→4s… 封顶 60s
 - 日志带 `[svc:脚本名]` 前缀，直接进容器日志（`railway logs` / `docker logs` 可见）
-- 新增/删除脚本后：**下次容器启动生效**（重新部署，或让运维重启容器）
-- 只想立刻试跑、不想重启：`nohup sh /data/services/xx.sh &`（但这样不受守护）
-
-也可以完全用环境变量（不改文件）：
-```bash
-GUEST_SERVICES="crond=/usr/sbin/crond -f;myapp=/opt/app/start.sh"
-```
-两种方式可以同时用。
+- 脚本在卷上（`/data/services`）→ 容器重建后依然存在、依然自动运行
 
 ## 5. SSH 与认证
 
@@ -94,15 +93,26 @@ ping -c1 dl-cdn.alpinelinux.org
 
 ## 7. 卷容量与清理
 
-- 卷总容量通常 **433 MB 可用**（名义 500 MB）
-- 大头一般是 `/data/rootfs`（Alpine + apk 包）和 `/data/home` 里的缓存
-- 清理：
-  ```bash
-  apk cache clean 2>/dev/null; rm -rf /var/cache/apk/*      # rootfs 内缓存
-  rm -rf /root/.cache/* /root/.npm/_cacache                 # 家目录缓存
-  du -sh /data/* | sort -h | tail -5                        # 看谁最大
-  ```
-- 别在卷里放镜像/大二进制（>100 MB 就要小心了）
+**容量不是 anyroot 决定的**，而是平台挂载给 `/data` 的那块盘有多大：
+
+```bash
+df -h /data        # 唯一可信答案（总容量 / 已用 / 剩余）
+du -sh /data/* | sort -h | tail -5
+```
+
+- Railway：Free 0.5 GB（实得约 433 MB）、Hobby 5 GB、Pro 50 GB（可自助扩到 1 TB）
+- Docker / VPS / Proxmox：你 `-v` 挂多大就有多大（10 GB、100 GB 都行）
+- K8s：PVC 请求多大就多大
+- anyroot 只认 `VOLUME_DIR`（默认 `/data`），换平台/换大卷都不用改镜像
+
+清理（只在卷紧张时需要）：
+```bash
+apk cache clean 2>/dev/null; rm -rf /var/cache/apk/*      # rootfs 内缓存
+rm -rf /root/.cache/* /root/.npm/_cacache                 # 家目录缓存
+du -sh /data/* | sort -h | tail -5                        # 看谁最大
+```
+- 大头一般是 `/data/rootfs`（Alpine + apk 包）与 `/data/home` 缓存
+- 别往卷里塞镜像/大二进制（卷小时尤其注意）
 
 ## 8. 禁止 / 无效操作清单（省时间）
 
@@ -114,6 +124,7 @@ ping -c1 dl-cdn.alpinelinux.org
 | `modprobe` / 改 sysctl / 操作上层内核 | ❌ |
 | 把重要数据放在 `/tmp`、`/var` | ❌ 容器重建即丢 |
 | 服务脚本里 `nohup ... &` 后退出 | ❌ supervisor 会以为它挂了，反复重启 |
+| 直接 `kill` 服务进程来停止服务 | ⚠️ 会被自动拉起（要停就删/改名脚本文件） |
 
 ## 9. 给 AI 助手的行动建议
 
@@ -121,7 +132,7 @@ ping -c1 dl-cdn.alpinelinux.org
 2. 需要常驻的东西 → 写 `/data/services/*.sh`（前台），不要尝试装 init
 3. 装软件用 `apk`，装完确认它在 `/data/rootfs` 里（本来就是）
 4. 数据、配置、脚本一律放 `/data`（home / workspace / services）
-5. 修改 `/data/services/` 后提醒用户「重新部署后生效」
+5. 增删改 `/data/services/` 内的脚本约 5 秒后自动生效，**不需要重新部署**；只有改环境变量/镜像才需要
 6. 判断持久化是否真的生效：`docker restart` / 重新部署后再检查一次文件与 `apk info`
 
 ---

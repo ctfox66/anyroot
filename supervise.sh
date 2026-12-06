@@ -1,14 +1,14 @@
 #!/bin/bash
 # ---------------------------------------------------------------------------
-# supervise.sh —— 守护 guest sshd / cloudflared / 你的常驻服务
+# supervise.sh —— 守护 guest sshd / cloudflared / /data/services 里的常驻服务
 #
-# 常驻服务来源（两个都支持，可同时用）：
-#   1) 目录扫描：$VOLUME_DIR/services/*.sh（默认 /data/services）
-#      —— 丢一个 .sh 进去就自动跑，按文件名排序，加了就生效（下次启动/重部署）
-#      —— 文件名以 _ 开头的会被忽略（用来放示例/临时禁用）
-#   2) 环境变量：GUEST_SERVICES="名字=命令;名字2=命令2"
-#
-# 所有服务都在 guest（proot）里跑，日志带 [svc:名字] 前缀，崩溃自动退避重启。
+# 常驻服务：$VOLUME_DIR/services/*.sh（默认 /data/services）
+#   · 目录被持续监视（默认每 5 秒），增删改**不需要重启容器**
+#   · 新增 .sh     → 立刻拉起
+#   · 修改 .sh     → 自动重启该服务
+#   · 删除/改名 _* → 立刻停止
+#   · 按文件名排序启动；`_` 或 `.` 开头的忽略
+#   · 必须是前台程序；崩溃自动退避重启（1s→2s…→60s）
 # ---------------------------------------------------------------------------
 set -u
 : "${GUEST_DIR:=/data/rootfs}"
@@ -16,11 +16,11 @@ set -u
 : "${SSH_PORT:=22}"
 : "${CF_TUNNEL_TOKEN:=}"
 : "${SERVICES_DIR:=$VOLUME_DIR/services}"
-: "${GUEST_SERVICES:=}"
+: "${SERVICES_POLL:=5}"
 
 log() { echo "[supervise] $*"; }
 
-# 把宿主路径映射成 guest 内路径（guest 里卷固定挂在 /data）
+# 宿主路径 → guest 内路径（卷在 guest 里固定挂到 /data）
 guest_path() {
   case "$1" in
     "$VOLUME_DIR"/*) printf '/data/%s' "${1#"$VOLUME_DIR"/}" ;;
@@ -28,15 +28,21 @@ guest_path() {
   esac
 }
 
+declare -A SVC_PID=()    # 名字 -> svc_loop 的 PID
+declare -A SVC_MTIME=()  # 名字 -> 脚本 mtime
+declare -A SVC_STOP=()   # 名字 -> 1 表示正在停止
+
 # ---------------------------------------------------------------------------
 # 单个服务的守护循环
 # ---------------------------------------------------------------------------
 svc_loop() {
   local name="$1" cmd="$2" backoff=1 rc
   while :; do
-    log "svc:$name 启动（backoff=${backoff}s）"
+    [ -n "${SVC_STOP[$name]:-}" ] && { log "svc:$name 已停止"; return 0; }
+    log "svc:$name 启动"
     /usr/local/bin/guest-run /bin/sh -c "$cmd" 2>&1 | sed -u "s/^/[svc:$name] /"
     rc=${PIPESTATUS[0]}
+    [ -n "${SVC_STOP[$name]:-}" ] && { log "svc:$name 已停止"; return 0; }
     log "svc:$name 退出 rc=$rc，${backoff}s 后重启"
     sleep "$backoff"
     backoff=$((backoff * 2))
@@ -44,41 +50,62 @@ svc_loop() {
   done
 }
 
-# ---------------------------------------------------------------------------
-# 发现服务：目录里的 *.sh + 环境变量里的条目
-# ---------------------------------------------------------------------------
-start_services() {
-  local count=0 f base gpath
+start_svc() {
+  local name="$1" f="$2" gpath mtime
+  gpath=$(guest_path "$f")
+  mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+  unset 'SVC_STOP[$name]' 2>/dev/null || true
+  SVC_MTIME[$name]="$mtime"
+  svc_loop "$name" "/bin/sh $gpath" &
+  SVC_PID[$name]=$!
+  log "svc:$name 已在后台拉起（$gpath，PID ${SVC_PID[$name]}）"
+}
 
-  if [ -d "$SERVICES_DIR" ]; then
-    while IFS= read -r f; do
-      [ -z "$f" ] && continue
-      base=$(basename "$f")
-      case "$base" in _*|.*) continue ;; esac
-      gpath=$(guest_path "$f")
-      log "发现服务文件: $gpath"
-      svc_loop "${base%.sh}" "/bin/sh $gpath" &
-      count=$((count + 1))
-    done < <(find "$SERVICES_DIR" -maxdepth 1 -type f -name '*.sh' 2>/dev/null | sort)
-  else
-    mkdir -p "$SERVICES_DIR" 2>/dev/null || true
+stop_svc() {
+  local name="$1"
+  SVC_STOP[$name]=1
+  pkill -f "/data/services/$name.sh" 2>/dev/null || true
+  pkill -f "$SERVICES_DIR/$name.sh" 2>/dev/null || true
+  if [ -n "${SVC_PID[$name]:-}" ]; then
+    kill "${SVC_PID[$name]}" 2>/dev/null || true
   fi
+  unset 'SVC_PID[$name]' 'SVC_MTIME[$name]'
+  log "svc:$name 已停止并移除"
+}
 
-  if [ -n "$GUEST_SERVICES" ]; then
-    local item name cmd
-    IFS=';' read -ra items <<< "$GUEST_SERVICES"
-    for item in "${items[@]}"; do
-      [ -z "$item" ] && continue
-      name="${item%%=*}"
-      cmd="${item#*=}"
-      [ "$name" = "$item" ] && { log "GUEST_SERVICES 条目缺少 '='，跳过: $item"; continue; }
-      log "环境变量服务: $name"
-      svc_loop "$name" "$cmd" &
-      count=$((count + 1))
-    done
-  fi
+# ---------------------------------------------------------------------------
+# 目录对账：新增→拉起，变更→重启，删除→停止
+# ---------------------------------------------------------------------------
+reconcile() {
+  local f base name mtime
+  mkdir -p "$SERVICES_DIR" 2>/dev/null || true
 
-  log "常驻服务共 $count 个（目录: $SERVICES_DIR）"
+  while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    base=$(basename "$f")
+    case "$base" in _*|.*) continue ;; esac
+    name="${base%.sh}"
+    mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    if [ -z "${SVC_PID[$name]:-}" ]; then
+      start_svc "$name" "$f"
+    elif [ "${SVC_MTIME[$name]:-0}" != "$mtime" ]; then
+      log "svc:$name 脚本有变更，重启"
+      stop_svc "$name"
+      start_svc "$name" "$f"
+    fi
+  done < <(find "$SERVICES_DIR" -maxdepth 1 -type f -name '*.sh' 2>/dev/null | sort)
+
+  for name in "${!SVC_PID[@]}"; do
+    [ -f "$SERVICES_DIR/$name.sh" ] || stop_svc "$name"
+  done
+}
+
+watch_services() {
+  reconcile
+  while :; do
+    sleep "$SERVICES_POLL"
+    reconcile
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -116,13 +143,15 @@ sshd_loop() {
   done
 }
 
-start_services
+watch_services &
 
 if [ -n "$CF_TUNNEL_TOKEN" ]; then
   tunnel_loop &
 else
   log "未提供 CF_TUNNEL_TOKEN，tunnel 不启动（SSH 需走平台端口/exec）"
 fi
+
+log "监视服务目录: $SERVICES_DIR（每 ${SERVICES_POLL}s 检查一次，增删改即时生效）"
 
 # sshd 是主进程：它退出（连续失败 5 次）→ 容器退出，交给平台重启
 sshd_loop

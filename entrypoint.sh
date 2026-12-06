@@ -72,7 +72,7 @@ mkdir -p "$VOLUME_DIR/services" "$VOLUME_DIR/workspace" "$VOLUME_DIR/tmp"
 if [ ! -f "$VOLUME_DIR/services/_example.sh" ]; then
   cat > "$VOLUME_DIR/services/_example.sh" <<'EXAMPLE'
 #!/bin/sh
-# 把本文件改名成 xxx.sh（去掉下划线），下次容器启动就会自动运行。
+# 把本文件改名成 xxx.sh（去掉下划线），几秒内就会自动运行，无需重启容器。
 # 文件名以 _ 开头的会被忽略，可用来放示例或临时禁用。
 # 约定：必须是**前台**程序（不要自己 fork 到后台）。
 while true; do

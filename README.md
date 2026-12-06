@@ -94,25 +94,27 @@ guest 里有 `/root/readme.md`（即 `/data/home/readme.md`，随卷持久，容
 容器里 **没有真正的 init**（PID 1 是 `tini`），openrc/systemd 都跑不起来——`rc-service` 会直接拒绝：
 `You are attempting to run an openrc service on a system which openrc did not boot`。
 
-用下面两种方式代替，任选或混用：
+替代方式：**把前台脚本丢进 `/data/services/`，目录被持续监视（每 5 秒对账）**
 
-### 1) 丢脚本进目录（推荐，不改任何配置）
+| 你做什么 | 结果（约 5 秒内生效，无需重启容器） |
+|---|---|
+| 新建 `xxx.sh` | 自动拉起并守护 |
+| 修改 `xxx.sh` | 自动重启该服务 |
+| 删除 `xxx.sh` | 自动停止 |
+| 改名 `_xxx.sh` | 停止（临时禁用） |
+
 ```bash
-/data/services/*.sh     # 每个文件在容器启动时被拉起并守护
+cat > /data/services/10-myapp.sh <<'EOF'
+#!/bin/sh
+exec /opt/myapp/run.sh
+EOF
+chmod +x /data/services/10-myapp.sh
 ```
-- 按**文件名排序**启动，想控顺序就用 `10-db.sh`、`20-app.sh`
-- 文件名以 `_` 或 `.` 开头的会被忽略（示例文件默认叫 `_example.sh`，改名即启用）
-- 崩溃自动重启（1s→2s…→60s 退避），日志带 `[svc:名字]` 前缀
-- 脚本内容里必须写**前台**程序（例如 `nginx -g 'daemon off;'`、`crond -f`）
-- 新增脚本后：下次容器启动/重新部署生效；想立刻跑也可以在 SSH 里手动执行
 
-### 2) 环境变量
-```bash
-GUEST_SERVICES="crond=/usr/sbin/crond -f;myapp=/opt/app/start.sh"
-```
-适合只需要一两条、又不想动文件系统的情况。
-
-服务程序装在 guest（`/data/rootfs`，在卷上）→ 容器重建不丢；`/data/services` 也在卷上。
+- 按文件名排序启动（`10-`、`20-` 控顺序）；`_` 或 `.` 开头忽略
+- 必须是前台程序（`nginx -g 'daemon off;'`、`crond -f`）
+- 崩溃自动重启（1s→2s…→60s 退避），日志带 `[svc:名字]` 前缀进容器日志
+- 脚本在卷上 → 容器重建后仍会加载
 
 ## 环境变量
 
@@ -126,8 +128,8 @@ GUEST_SERVICES="crond=/usr/sbin/crond -f;myapp=/opt/app/start.sh"
 | `SSH_PORT` | `22` | guest sshd 端口 |
 | `CF_TUNNEL_TOKEN` | 空 | 为空则不起 tunnel（改用平台端口/exec 进入） |
 | `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh/services |
-| `SERVICES_DIR` | `$VOLUME_DIR/services` | 常驻服务脚本目录 |
-| `GUEST_SERVICES` | 空 | `名字=命令;名字2=命令2`，与目录扫描并存 |
+| `SERVICES_DIR` | `$VOLUME_DIR/services` | 常驻服务脚本目录（持续监视） |
+| `SERVICES_POLL` | `5` | 目录对账间隔（秒） |
 
 ## 卷布局
 
@@ -168,7 +170,7 @@ docker exec -it box /bin/sh                         # 纯宿主层（cloudflared
 
 - 共享宿主内核：不能 mount、不能 Docker-in-Docker、不能加载模块、无 systemd
 - proot 有 ptrace 开销（交互/服务无感，编译或重 IO 会慢一些）
-- 卷大小是硬约束（rootfs 30 MB 起，装多少算多少）
+- 卷大小由平台决定（Railway Free 0.5 GB / Hobby 5 GB / Pro 50 GB；Docker/VPS/K8s 挂多大就多大），`df -h /data` 为准
 - 删卷 = 一切归零；建议定期把 `/data/home` 备份出去
 - 需要 Cloudflare 域名 + Zero Trust 组织（免费版够用）
 
