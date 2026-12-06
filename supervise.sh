@@ -9,10 +9,6 @@
 #   · 删除/改名 _* → 立刻停止
 #   · 按文件名排序启动；`_` 或 `.` 开头的忽略
 #   · 必须是前台程序；崩溃自动退避重启（1s→2s…→60s）
-#
-# 端口：
-#   · $SSH_PORT   guest sshd
-#   · $HTTP_PORT  宿主层 nginx（默认 ${PORT:-80}，设 off 关闭）—— 平台端口探测要它
 # ---------------------------------------------------------------------------
 set -u
 : "${GUEST_DIR:=/data/rootfs}"
@@ -22,9 +18,6 @@ set -u
 : "${SERVICES_DIR:=$VOLUME_DIR/services}"
 : "${SERVICES_POLL:=5}"
 : "${SERVICES_SETTLE:=2}"   # 防抖：文件 mtime 距今需超过这么多秒才动作
-# 平台端口探测：默认继承 $PORT（Render 注入 10000），否则退到 80；设 off 关闭
-: "${HTTP_PORT:=${PORT:-80}}"
-case "${HTTP_PORT}" in off|OFF|none|0) HTTP_PORT="" ;; esac
 
 log() { echo "[supervise] $*"; }
 
@@ -150,28 +143,6 @@ tunnel_loop() {
 }
 
 # ---------------------------------------------------------------------------
-# 宿主层 nginx：平台（Render 等）要求 web service 先绑一个 HTTP 端口
-#   guest 里跑的应用不受影响；这里只负责探活 + 静态托管 $VOLUME_DIR/www
-# ---------------------------------------------------------------------------
-nginx_loop() {
-  local port="$1" backoff=2 rc conf=/tmp/anyroot-nginx.conf
-  mkdir -p "$VOLUME_DIR/www" /tmp/anyroot-nginx
-  if [ ! -f "$VOLUME_DIR/www/index.html" ]; then
-    printf 'anyroot ok — guest sshd on :%s\n' "$SSH_PORT" > "$VOLUME_DIR/www/index.html"
-  fi
-  sed -e "s|__PORT__|$port|g" -e "s|__WWW__|$VOLUME_DIR/www|g" /opt/nginx.conf > "$conf"
-  while :; do
-    log "启动 nginx on 0.0.0.0:$port（root=$VOLUME_DIR/www）"
-    nginx -c "$conf" 2>&1
-    rc=$?
-    log "nginx 退出 rc=$rc，${backoff}s 后重试"
-    sleep "$backoff"
-    backoff=$((backoff * 2))
-    [ "$backoff" -gt 60 ] && backoff=60
-  done
-}
-
-# ---------------------------------------------------------------------------
 # guest sshd（主进程）
 # ---------------------------------------------------------------------------
 sshd_loop() {
@@ -191,12 +162,6 @@ sshd_loop() {
 }
 
 watch_services &
-
-if [ -n "$HTTP_PORT" ]; then
-  nginx_loop "$HTTP_PORT" &
-else
-  log "HTTP_PORT=off，不起 nginx"
-fi
 
 if [ -n "$CF_TUNNEL_TOKEN" ]; then
   tunnel_loop &
