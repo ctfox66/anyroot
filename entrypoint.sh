@@ -95,6 +95,30 @@ if [ ! -f "$VOLUME_DIR/ssh/ssh_host_rsa_key" ]; then
 fi
 chmod 600 "$VOLUME_DIR"/ssh/ssh_host_*_key
 
+# ---- 3.6 登录横幅 + 使用须知（都在卷上，重建不覆盖自定义） ---------------
+# motd：镜像升级时刷新；如果用户自己改过（内容不等于上次安装的），就尊重自定义不再覆盖
+MOTD_LAST="$VOLUME_DIR/.motd.last"
+if [ -f /opt/motd ]; then
+  motd_new=$(sha256sum /opt/motd | cut -d' ' -f1)
+  motd_cur=""
+  [ -f "$GUEST_DIR/etc/motd" ] && motd_cur=$(sha256sum "$GUEST_DIR/etc/motd" | cut -d' ' -f1)
+  motd_last=$(cat "$MOTD_LAST" 2>/dev/null || true)
+  if [ -z "$motd_cur" ] || [ "$motd_cur" = "$motd_last" ]; then
+    if [ "$motd_cur" != "$motd_new" ]; then
+      cp -f /opt/motd "$GUEST_DIR/etc/motd"
+      log "已更新 /etc/motd（提示：详见 /root/readme.md）"
+    fi
+    printf '%s\n' "$motd_new" > "$MOTD_LAST"
+  else
+    log "/etc/motd 已被自定义，跳过更新"
+  fi
+fi
+if [ -f /opt/ai-readme.md ] && [ ! -f "$GUEST_HOME/readme.md" ]; then
+  cp -f /opt/ai-readme.md "$GUEST_HOME/readme.md"
+  chmod 644 "$GUEST_HOME/readme.md"
+  log "已写入使用须知 $GUEST_HOME/readme.md"
+fi
+
 AUTH="$GUEST_HOME/.ssh/authorized_keys"
 touch "$AUTH"; chmod 600 "$AUTH"
 

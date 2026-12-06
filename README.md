@@ -81,6 +81,14 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 
 > 容器侧只认 `CF_TUNNEL_TOKEN`，ingress 规则全在 Dashboard，改规则不用重建镜像。
 
+## 容器内自带使用须知
+
+guest 里有 `/root/readme.md`（即 `/data/home/readme.md`，随卷持久，容器重建不覆盖），
+写清了：环境判据（PID1=tini、proot）、哪些路径持久、怎么装包、怎么加常驻服务、排障顺序、禁止操作清单。
+登录横幅（`/etc/motd`）会提示 **“AI/自动化：动手前请先读取 /root/readme.md”**。
+
+镜像升级时 motd 会自动刷新；一旦你自己改过 motd，就不再覆盖（`/data/.motd.last` 记录上次安装的哈希）。
+
 ## 常驻服务（不用 systemd / openrc）
 
 容器里 **没有真正的 init**（PID 1 是 `tini`），openrc/systemd 都跑不起来——`rc-service` 会直接拒绝：

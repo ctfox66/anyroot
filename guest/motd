@@ -4,9 +4,13 @@
  |  _  || |\  |  _  |  _ <| |_| | |_| | | |
  |_| |_||_| \_|_| |_|_| \_\\___/ \___/  |_|
 
- 完整 Linux 用户空间跑在持久卷上，容器重建不丢数据。
+  Alpine Linux  ·  跑在持久卷 /data 上（anyroot + proot）
+  ────────────────────────────────────────────────────────
+   · 没有 init 系统（PID 1 = tini）
+     → systemctl / rc-service / rc-update 一律不可用
+   · 常驻服务：把**前台**脚本放进 /data/services/*.sh
+     （文件名以 _ 开头会被忽略；崩溃自动重启）
+   · /root 就是 /data/home；装的东西都在 /data，容器重建不丢
 
-   apk add <包名>        装软件（写在卷里，永久有效）
-   /data/home           你的家目录（/root 指向这里）
-   /data/workspace      共享工作目录
-   exit                 退出
+  详细使用须知：cat /root/readme.md
+  AI / 自动化：动手前请先完整读取 /root/readme.md

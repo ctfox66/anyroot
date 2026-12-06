@@ -61,6 +61,8 @@ RUN apt-get update \
 COPY --from=guest /guest-rootfs.tar.gz /opt/guest-rootfs.tar.gz
 COPY --from=guest /etc/alpine-release /opt/guest-rootfs.version
 COPY guest/authorized_keys /opt/authorized_keys.default
+COPY guest/motd /opt/motd
+COPY guest/ai-readme.md /opt/ai-readme.md
 COPY entrypoint.sh supervise.sh guest-run guest-shell /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/supervise.sh \
              /usr/local/bin/guest-run /usr/local/bin/guest-shell \
