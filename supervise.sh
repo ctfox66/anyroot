@@ -57,25 +57,20 @@ start_svc() {
   mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
   unset 'SVC_STOP[$name]' 2>/dev/null || true
   SVC_MTIME[$name]="$mtime"
-  # setsid：整个服务（proot + 内部进程）自成进程组，停止时整组杀掉
-  setsid svc_loop "$name" "/bin/sh $gpath" &
+  svc_loop "$name" "/bin/sh $gpath" &
   SVC_PID[$name]=$!
   log "svc:$name 已在后台拉起（$gpath，PID ${SVC_PID[$name]}）"
 }
 
 stop_svc() {
-  local name="$1" pgid
+  local name="$1"
   SVC_STOP[$name]=1
-  pgid="${SVC_PID[$name]:-}"
-
-  # 1) 整组 TERM→KILL（proot 是 ptrace tracer，单杀它会留下仍在运行的 tracee）
-  if [ -n "$pgid" ]; then
-    kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pgid" 2>/dev/null || true
-    sleep 1
-    kill -KILL -- "-$pgid" 2>/dev/null || true
+  # 1) 先停守护循环，避免边杀边被拉起
+  if [ -n "${SVC_PID[$name]:-}" ]; then
+    kill "${SVC_PID[$name]}" 2>/dev/null || true
   fi
 
-  # 2) 兜底：按命令行清理该次 rootfs 内的残留（含 proot 与内部 sh）
+  # 2) 按命令行清理实例（proot 是 ptrace tracer，必须连同内部 shell 一起杀干净）
   if command -v pkill >/dev/null 2>&1; then
     pkill -f "/data/services/$name.sh" 2>/dev/null || true
     pkill -f "$SERVICES_DIR/$name.sh" 2>/dev/null || true
