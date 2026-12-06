@@ -69,24 +69,28 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 | 项 | 值 |
 |---|---|
 | 应用 | `anyroot` / workspace `diana-sari` / region `eu1` / production |
-| 资源 | compose 声明 0.4 CPU + 1200 MB，`scale 0.5×` → 0.2 CPU / 600 MB；卷 `data` = 1 GB |
-| 额度 | 塞进免费档（0.5 vCPU / 1 GB / 5 GB 合计） |
-| 端口 | 只发布 `22/tcp`（原始 TCP，Cloady 只给 IPv6）——**不需要 web 端口**，因此不触发 HTTP 就绪检查 |
-| 持久化 | 卷 `data` → `/data`（rootfs / home / workspace / ssh / services 全在卷上） |
+| 地址 | `anyroot-reoa7vul-diana-sari.cloady.io` → `2a02:c207:2372:3753::c10a:1`（**只有 AAAA**） |
+| SSH | `ssh -p 22 root@anyroot-reoa7vul-diana-sari.cloady.io`（客户端必须能出 IPv6） |
+| 资源 | compose 声明 0.4 CPU + 1200 MB，`scale 0.5×` → 0.2 CPU / 586 MB；卷 `data` = 1 GB |
+| 额度 | 塞进免费档（工作区合计 0.5 vCPU / 1 GB / 5 GB） |
+| 端口 | `22/tcp`（原始 TCP，只给 IPv6）+ `80`（`healthd` 保活，任何路径回 200） |
+| 持久化 | 卷 `data` → `/data`（ext4，rootfs / home / workspace / ssh / services 全在卷上） |
+| API | workspace `diana-sari`，`GET /api/workspaces/diana-sari/apps/anyroot/status?env=production&region=eu1` 里的 `ipv6` 就是 SSH 目标 |
 
-连接方式（客户端要有 IPv6；host / port 见 app 页面或 API `getAppServices` 的 `endpoints[].url`）：
+部署/重部署（改代码推 `main` 后）：
 
 ```bash
-ssh -p <port> root@<app 的 IPv6>
-# Cloady 也自带 Terminal / SFTP（进 /data），可用作应急通道
-docker compose up -d            # 本机跑同一份 compose（22 直接对宿主机）
+gh api -X POST /api/workspaces/diana-sari/apps/anyroot/deploy   # 或 CLI: cloady deploy
 ```
 
-注意：
+注意（踩过的坑）：
 
+- **只发布原始 TCP 端口时，Cloady 给的 IPv6 是不通的**（`Host is unreachable`）：公网路由只随 HTTP 端点下发。
+  所以 compose 里同时发布 `80` 并让 `healthd` 回 200——这不只是满足“部署就绪”，也是让 `22` 的 IPv6 真正可达的前提。
+- 平台自带的 TCP 探活每几秒连一次 22 并立刻断开，日志里会不断出现 `Connection closed by 10.42.x.x`，属正常噪声。
 - 免费档 **7 天无流量会被暂停**（按流量算，不算请求数）；要常在线得绑卡升付费。
-- 想加 Cloudflare Tunnel 也行：给应用加变量 `CF_TUNNEL_TOKEN` 即可，与 22 端口并存。
-- 平台的 `Terminal` 进的是宿主层（能看到 `cloudflared` / `proot`），进 guest 用 `/usr/local/bin/guest-shell`。
+- 平台的 `Terminal` 进的是宿主屋（能看到 `cloudflared` / `proot`），进 guest 用 `/usr/local/bin/guest-shell`。
+- 想加 Cloudflare Tunnel 也行：给应用加变量 `CF_TUNNEL_TOKEN` 即可，与 22 端口并存（适合 IPv4 客户端）。
 
 ## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
 
@@ -154,6 +158,7 @@ chmod +x /data/services/10-myapp.sh
 | `SSH_AUTHORIZED_KEYS` | 空 | 公钥，多行或 `\n` 分隔；支持追加多条 |
 | `AUTHORIZED_KEYS_FILE` | 空 | 从文件读取公钥（如 Secret 挂载） |
 | `SSH_PORT` | `22` | guest sshd 端口 |
+| `HTTP_PORT` | 空 | 非空则开一个 HTTP 保活端口（任何路径回 200），给要求端口就绪的平台用 |
 | `CF_TUNNEL_TOKEN` | 空 | 为空则不起 tunnel（改用平台端口/exec 进入） |
 | `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh/services |
 | `SERVICES_DIR` | `$VOLUME_DIR/services` | 常驻服务脚本目录（持续监视） |
