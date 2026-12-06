@@ -98,8 +98,8 @@ guest 里有 `/root/readme.md`（即 `/data/home/readme.md`，随卷持久，容
 
 | 你做什么 | 结果（约 5 秒内生效，无需重启容器） |
 |---|---|
-| 新建 `xxx.sh` | 自动拉起并守护 |
-| 修改 `xxx.sh` | 自动重启该服务 |
+| 新建 `xxx.sh` | 自动拉起并守护（5–7 秒） |
+| 修改 `xxx.sh` | 自动重启该服务（5–7 秒，含 2 秒防抖） |
 | 删除 `xxx.sh` | 自动停止 |
 | 改名 `_xxx.sh` | 停止（临时禁用） |
 
@@ -130,6 +130,7 @@ chmod +x /data/services/10-myapp.sh
 | `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh/services |
 | `SERVICES_DIR` | `$VOLUME_DIR/services` | 常驻服务脚本目录（持续监视） |
 | `SERVICES_POLL` | `5` | 目录对账间隔（秒） |
+| `SERVICES_SETTLE` | `2` | 防抖：文件 mtime 超过这么多秒才动作 |
 
 ## 卷布局
 

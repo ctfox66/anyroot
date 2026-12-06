@@ -17,6 +17,7 @@ set -u
 : "${CF_TUNNEL_TOKEN:=}"
 : "${SERVICES_DIR:=$VOLUME_DIR/services}"
 : "${SERVICES_POLL:=5}"
+: "${SERVICES_SETTLE:=2}"   # 防抖：文件 mtime 距今需超过这么多秒才动作
 
 log() { echo "[supervise] $*"; }
 
@@ -86,6 +87,10 @@ reconcile() {
     case "$base" in _*|.*) continue ;; esac
     name="${base%.sh}"
     mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    # 防抖：文件刚被写入（保存中）就先不动，等下一个周期
+    if [ $(( $(date +%s) - mtime )) -lt "$SERVICES_SETTLE" ]; then
+      continue
+    fi
     if [ -z "${SVC_PID[$name]:-}" ]; then
       start_svc "$name" "$f"
     elif [ "${SVC_MTIME[$name]:-0}" != "$mtime" ]; then
