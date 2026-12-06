@@ -48,7 +48,7 @@ ARG TARGETARCH
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      proot procps ca-certificates curl tini bash tzdata \
+      proot procps ca-certificates curl tini bash tzdata nginx \
  && rm -rf /var/lib/apt/lists/* \
  && case "${TARGETARCH:-amd64}" in \
       amd64) CF=cloudflared-linux-amd64 ;; \
@@ -65,6 +65,7 @@ COPY --from=guest /etc/alpine-release /opt/guest-rootfs.version
 COPY guest/authorized_keys /opt/authorized_keys.default
 COPY guest/motd /opt/motd
 COPY guest/ai-readme.md /opt/ai-readme.md
+COPY guest/nginx.conf /opt/nginx.conf
 COPY entrypoint.sh supervise.sh guest-run guest-shell /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/supervise.sh \
              /usr/local/bin/guest-run /usr/local/bin/guest-shell \
@@ -74,7 +75,8 @@ ENV VOLUME_DIR=/data \
     GUEST_DIR=/data/rootfs \
     SSH_PORT=22 \
     RESET_ROOTFS=0 \
-    MODE=auto
+    MODE=auto \
+    HTTP_PORT=
 
 EXPOSE 22
 VOLUME ["/data"]
