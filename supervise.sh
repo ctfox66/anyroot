@@ -14,6 +14,7 @@ set -u
 : "${GUEST_DIR:=/data/rootfs}"
 : "${VOLUME_DIR:=/data}"
 : "${SSH_PORT:=22}"
+: "${HTTP_PORT:=}"          # 非空则开一个只回 200 的保活端口（平台要“端口就绪”）
 : "${CF_TUNNEL_TOKEN:=}"
 : "${SERVICES_DIR:=$VOLUME_DIR/services}"
 : "${SERVICES_POLL:=5}"
@@ -143,6 +144,22 @@ tunnel_loop() {
 }
 
 # ---------------------------------------------------------------------------
+# HTTP 保活端口（可选）
+# ---------------------------------------------------------------------------
+health_loop() {
+  local backoff=2 rc
+  while :; do
+    log "启动 HTTP 保活端口 on :$HTTP_PORT"
+    /usr/local/bin/healthd 2>&1
+    rc=$?
+    log "healthd 退出 rc=$rc，${backoff}s 后重启"
+    sleep "$backoff"
+    backoff=$((backoff * 2))
+    [ "$backoff" -gt 30 ] && backoff=30
+  done
+}
+
+# ---------------------------------------------------------------------------
 # guest sshd（主进程）
 # ---------------------------------------------------------------------------
 sshd_loop() {
@@ -167,6 +184,12 @@ if [ -n "$CF_TUNNEL_TOKEN" ]; then
   tunnel_loop &
 else
   log "未提供 CF_TUNNEL_TOKEN，tunnel 不启动（SSH 需走平台端口/exec）"
+fi
+
+if [ -n "$HTTP_PORT" ]; then
+  health_loop &
+else
+  log "未设置 HTTP_PORT，不开保活端口"
 fi
 
 log "监视服务目录: $SERVICES_DIR（每 ${SERVICES_POLL}s 检查一次，增删改即时生效）"

@@ -1,0 +1,11 @@
+#!/bin/bash
+# healthd —— 极简 HTTP 保活端口
+#   有些平台（Cloady / Render / Koyeb 等）要求容器在某个 web 端口上接受连接，
+#   否则部署永远不就绪。这里对**任何**路径都回 200，只做健康检查，不承载业务。
+#   由 supervise.sh 在 HTTP_PORT 非空时拉起并守护。
+set -u
+: "${HTTP_PORT:?HTTP_PORT 未设置}"
+
+# 客户端读一半就走会让 socat 打 "Connection reset by peer"，过滤掉免得刷日志
+socat -T 15 TCP-LISTEN:"$HTTP_PORT",fork,reuseaddr EXEC:health-reply \
+  2> >(grep -v --line-buffered 'Connection reset by peer' >&2)

@@ -13,6 +13,7 @@ GUEST_DIR="${GUEST_DIR:-$VOLUME_DIR/rootfs}"
 GUEST_HOME="$VOLUME_DIR/home"
 WORKSPACE="$VOLUME_DIR/workspace"
 SSH_PORT="${SSH_PORT:-22}"
+HTTP_PORT="${HTTP_PORT:-}"
 RESET_ROOTFS="${RESET_ROOTFS:-0}"
 GUEST_TARBALL="${GUEST_TARBALL:-/opt/guest-rootfs.tar.gz}"
 SSH_AUTHORIZED_KEYS="${SSH_AUTHORIZED_KEYS:-}"
@@ -22,7 +23,7 @@ log() { echo "[entrypoint] $*"; }
 die() { echo "[entrypoint][FATAL] $*" >&2; exit 1; }
 
 # guest-run / supervise.sh 作为独立进程运行，必须导出
-export VOLUME_DIR GUEST_DIR SSH_PORT
+export VOLUME_DIR GUEST_DIR SSH_PORT HTTP_PORT
 
 mkdir -p "$VOLUME_DIR" || die "无法创建 $VOLUME_DIR"
 
@@ -161,6 +162,6 @@ else
 fi
 
 # ---- 5. 交给 supervisor ---------------------------------------------------
-export VOLUME_DIR GUEST_DIR SSH_PORT
+export VOLUME_DIR GUEST_DIR SSH_PORT HTTP_PORT
 log "guest 就绪（$(du -sh "$GUEST_DIR" 2>/dev/null | cut -f1)），卷 $(df -h "$VOLUME_DIR" | awk 'NR==2{print $4}') 可用"
 exec /usr/local/bin/supervise.sh

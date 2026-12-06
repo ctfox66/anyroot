@@ -1,0 +1,3 @@
+#!/bin/sh
+# health-reply —— 单个连接的响应（由 healthd 的 socat EXEC 调用）
+printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n'

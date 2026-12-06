@@ -4,6 +4,8 @@
 #   · 22:22/tcp —— 原始 TCP 端口，给外部 SSH 用
 #       Cloady: 发布在 app 自己的 IPv6 地址上，页面显示 host 和 port
 #       本机  : docker compose up 后直接 ssh -p 22 root@127.0.0.1
+#   · 80:80    —— 只做 HTTP 保活（healthd 对任何路径回 200）
+#       给“必须有个 web 端口就绪才算部署成功”的平台用；不需要就删掉这行和 HTTP_PORT
 #   · data:/data —— 唯一真相（rootfs / home / workspace / ssh / services）
 #   · deploy.resources.limits —— 显式声明资源，平台按“声明值 × scale”计费
 #       下面 0.4 CPU + 1200M 再乘 scale 0.5 = 0.2 CPU / 600 MB
@@ -16,11 +18,13 @@ services:
     build: .
     ports:
       - "22:22/tcp"
+      - "80:80"
     volumes:
       - data:/data
     environment:
       SSH_AUTHORIZED_KEYS: ${SSH_AUTHORIZED_KEYS:-}
       CF_TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
+      HTTP_PORT: ${HTTP_PORT:-80}
       RESET_ROOTFS: ${RESET_ROOTFS:-0}
     init: true
     deploy:
