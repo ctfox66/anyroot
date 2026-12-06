@@ -17,8 +17,8 @@ services:
   anyroot:
     build: .
     ports:
-      - "22:22/tcp"
       - "80:80"
+      - "22:22/tcp"
     volumes:
       - data:/data
     environment:
