@@ -47,7 +47,9 @@ if [ ! -f "$GUEST_DIR/etc/os-release" ]; then
   log "首次启动：解包 rootfs（$GUEST_TARBALL）到 $GUEST_DIR"
   [ -f "$GUEST_TARBALL" ] || die "找不到 guest rootfs 包: $GUEST_TARBALL"
   mkdir -p "$GUEST_DIR"
-  tar xzf "$GUEST_TARBALL" -C "$GUEST_DIR"
+  # 跳过 /dev 设备节点：非特权容器（无 CAP_MKNOD）里 mknod 会直接中止解包；
+  # guest-run 已用 `-b /dev` 把宿主 /dev 绑进 guest，rootfs 里的节点用不上
+  tar xzf "$GUEST_TARBALL" -C "$GUEST_DIR" --exclude='./dev/*' --exclude='dev/*'
   cp -f /opt/guest-rootfs.version "$VOLUME_DIR/.guest-version" 2>/dev/null || true
   log "解包完成: $(cat "$GUEST_DIR/etc/alpine-release" 2>/dev/null || echo unknown)"
 else

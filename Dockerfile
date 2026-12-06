@@ -31,10 +31,12 @@ RUN mkdir -p /guest/etc/apk/keys \
 
 COPY guest/sshd_config /guest/etc/ssh/sshd_config
 COPY guest/motd /guest/etc/motd
+# 打包时排除 /dev 设备节点：非特权容器（无 CAP_MKNOD）解包时 mknod 会失败中止；
+# 运行时 guest-run 已用 `-b /dev` 把宿主 /dev 绑进 guest，rootfs 里的节点本来也用不上
 RUN printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /guest/etc/resolv.conf \
  && ln -snf /usr/share/zoneinfo/Asia/Shanghai /guest/etc/localtime \
  && echo "Asia/Shanghai" > /guest/etc/timezone \
- && tar czf /guest-rootfs.tar.gz -C /guest . \
+ && tar czf /guest-rootfs.tar.gz -C /guest --exclude='./dev/*' . \
  && ls -lh /guest-rootfs.tar.gz
 
 # ---------------------------- stage 2: host --------------------------------

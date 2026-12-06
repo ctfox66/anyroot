@@ -165,6 +165,7 @@ docker exec -it box /bin/sh                         # 纯宿主层（cloudflared
 1. **宿主层不能用 Alpine**：Alpine v3.21 的 community 仓库已没有 `proot`（apk 报 `no such package`），所以宿主层用 `debian:bookworm-slim`（apt 有 proot，amd64/arm64 都有）。guest 仍然是 Alpine。
 2. **`apk --initdb -p /guest` 的两个前提**：目标空 root 里没有 `/etc/apk/repositories`（要显式 `--repository`）也没有签名公钥（要先 `cp -a /etc/apk/keys/.`），否则会 `UNTRUSTED signature` / 找不到包。
 3. **guest 默认包必须含 `alpine-base`**：否则 `/etc/passwd`、`/etc/alpine-release` 缺失，proot 里会报 `No user exists for uid 0`，ssh-keygen/sshd 全挂。
+4. **打包/解包必须排除 `/dev` 设备节点**：`alpine-base` 装完 `-p /guest` 里会有 `/dev/null` 等节点，在无 `CAP_MKNOD` 的容器里 `tar x` 会 mknod 失败并中止解包；guest-run 已 `-b /dev` 绑定宿主 `/dev`，排除后不影响使用。
 
 ## 已知限制
 
