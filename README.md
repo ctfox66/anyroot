@@ -81,6 +81,31 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 
 > 容器侧只认 `CF_TUNNEL_TOKEN`，ingress 规则全在 Dashboard，改规则不用重建镜像。
 
+## 常驻服务（不用 systemd / openrc）
+
+容器里 **没有真正的 init**（PID 1 是 `tini`），openrc/systemd 都跑不起来——`rc-service` 会直接拒绝：
+`You are attempting to run an openrc service on a system which openrc did not boot`。
+
+用下面两种方式代替，任选或混用：
+
+### 1) 丢脚本进目录（推荐，不改任何配置）
+```bash
+/data/services/*.sh     # 每个文件在容器启动时被拉起并守护
+```
+- 按**文件名排序**启动，想控顺序就用 `10-db.sh`、`20-app.sh`
+- 文件名以 `_` 或 `.` 开头的会被忽略（示例文件默认叫 `_example.sh`，改名即启用）
+- 崩溃自动重启（1s→2s…→60s 退避），日志带 `[svc:名字]` 前缀
+- 脚本内容里必须写**前台**程序（例如 `nginx -g 'daemon off;'`、`crond -f`）
+- 新增脚本后：下次容器启动/重新部署生效；想立刻跑也可以在 SSH 里手动执行
+
+### 2) 环境变量
+```bash
+GUEST_SERVICES="crond=/usr/sbin/crond -f;myapp=/opt/app/start.sh"
+```
+适合只需要一两条、又不想动文件系统的情况。
+
+服务程序装在 guest（`/data/rootfs`，在卷上）→ 容器重建不丢；`/data/services` 也在卷上。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
@@ -92,7 +117,9 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 | `AUTHORIZED_KEYS_FILE` | 空 | 从文件读取公钥（如 Secret 挂载） |
 | `SSH_PORT` | `22` | guest sshd 端口 |
 | `CF_TUNNEL_TOKEN` | 空 | 为空则不起 tunnel（改用平台端口/exec 进入） |
-| `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh |
+| `RESET_ROOTFS` | `0` | `1` = 重建 guest rootfs，**保留** home/workspace/ssh/services |
+| `SERVICES_DIR` | `$VOLUME_DIR/services` | 常驻服务脚本目录 |
+| `GUEST_SERVICES` | 空 | `名字=命令;名字2=命令2`，与目录扫描并存 |
 
 ## 卷布局
 
@@ -101,6 +128,7 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 /data/home/          guest 的 /root（软链），数据永不丢
 /data/workspace/     共享工作目录
 /data/ssh/           SSH host key（跨重建/重置指纹稳定）
+/data/services/    常驻服务脚本（*.sh 自动拉起）
 /data/.guest-version 引导版本标记
 ```
 

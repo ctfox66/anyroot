@@ -73,4 +73,21 @@ sshx 'apk info 2>/dev/null | grep -qx htop || echo "rootfs 已重置（htop 不�
 FP3=$(sshx 'ssh-keygen -lf /data/ssh/ssh_host_ed25519_key | cut -d" " -f2')
 [ "$FP1" = "$FP3" ] && echo "重置后 host key 指纹仍不变" || { echo "host key 变了！"; exit 1; }
 
+say "5. /data/services 里的脚本自动拉起"
+sshx 'printf "#!/bin/sh\nwhile true; do echo ping >> /data/home/ping.log; sleep 2; done\n" > /data/services/ping.sh; chmod +x /data/services/ping.sh'
+docker restart "$NAME" >/dev/null
+wait_ssh
+sleep 8
+N=$(sshx 'wc -l < /data/home/ping.log 2>/dev/null || echo 0' | tr -d ' ')
+echo "ping.log 行数: $N"
+[ "$N" -ge 2 ] || { echo "服务没有被拉起！"; docker logs --tail 40 "$NAME"; exit 1; }
+docker logs --tail 80 "$NAME" | grep -q "\[svc:ping\]" && echo "日志里有 [svc:ping] 前缀 ✅"
+
+say "6. 服务被杀后自动重启"
+sshx 'pkill -f "/data/services/ping.sh" || true'
+sleep 6
+N2=$(sshx 'wc -l < /data/home/ping.log' | tr -d ' ')
+echo "重启后 ping.log 行数: $N2"
+[ "$N2" -gt "$N" ] || { echo "服务没有自动重启！"; exit 1; }
+
 say "全部通过 ✅"

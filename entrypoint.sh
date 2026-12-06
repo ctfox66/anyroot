@@ -67,6 +67,23 @@ chmod 700 "$GUEST_HOME/.ssh"
 # ---- 4. SSH 材料（幂等） --------------------------------------------------
 mkdir -p "$GUEST_DIR/run/sshd"
 
+# ---- 3.5 常驻服务目录（丢 .sh 进去就会在启动时自动运行） -------------------
+mkdir -p "$VOLUME_DIR/services" "$VOLUME_DIR/workspace" "$VOLUME_DIR/tmp"
+if [ ! -f "$VOLUME_DIR/services/_example.sh" ]; then
+  cat > "$VOLUME_DIR/services/_example.sh" <<'EXAMPLE'
+#!/bin/sh
+# 把本文件改名成 xxx.sh（去掉下划线），下次容器启动就会自动运行。
+# 文件名以 _ 开头的会被忽略，可用来放示例或临时禁用。
+# 约定：必须是**前台**程序（不要自己 fork 到后台）。
+while true; do
+  echo "hello from $(date -Iseconds)"
+  sleep 60
+done
+EXAMPLE
+  chmod 644 "$VOLUME_DIR/services/_example.sh"
+  log "已创建示例 $VOLUME_DIR/services/_example.sh（改名为 xxx.sh 即可启用）"
+fi
+
 mkdir -p "$VOLUME_DIR/ssh"
 chmod 700 "$VOLUME_DIR/ssh"
 if [ ! -f "$VOLUME_DIR/ssh/ssh_host_ed25519_key" ]; then
