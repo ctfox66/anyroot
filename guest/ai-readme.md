@@ -1,8 +1,8 @@
-<!-- anyroot-readme-v2 -->
+<!-- anyroot-readme-v1 -->
 # anyroot 环境使用须知（给人和 AI 看）
 
-你现在登录的是 **anyroot 容器的 guest 环境**：一个 Alpine Linux 用户空间，通过 `proot` 跑在容器里。
-`/data` 是它的持久层——但**它是否真的持久，取决于容器运行在哪种模式**，先看第 2 节。
+你现在登录的是 **anyroot 容器的 guest 环境**：一个 Alpine Linux 用户空间，
+通过 `proot` 跑在容器里，整个文件系统持久化在挂载卷 `/data` 上。
 
 ---
 
@@ -20,36 +20,25 @@ grep CapEff /proc/self/status     # 没有 CAP_SYS_ADMIN
 - 你看到的 `/proc` `/sys` `/dev` 是宿主（容器）的，被 proot 绑定进来；`/` 才是卷上的 Alpine
 - 共享宿主内核（`uname -r` 显示的是容器的内核版本，不是 Alpine 的）
 
-## 2. 两种模式：先确认你在哪一种
+## 2. 哪些东西会丢，哪些不会
 
-```bash
-cat /data/.anyroot-mode        # → persist 或 ephemeral
-```
+| 路径 | 重建容器后 |
+|---|---|
+| `/`、`/usr`、`/etc`、`/var`、`/tmp`（rootfs 内容） | 重置为镜像里的初始状态 ❗ |
+| `/data/rootfs/**` 里你用 `apk add` 装的东西 | ✅ 保留（rootfs 在卷上） |
+| `/data/home`（= `/root`） | ✅ 保留 |
+| `/data/workspace` | ✅ 保留 |
+| `/data/services` | ✅ 保留 |
+| `/data/ssh`（host key） | ✅ 保留（重建后指纹不变） |
 
-| 内容 | `persist`（挂载了持久卷） | `ephemeral`（无持久卷，如 Render 免费档） |
-|---|---|---|
-| `/data/rootfs/**` 里 `apk add` 装的包 | ✅ 保留 | ❌ 重启/重部署即丢 |
-| `/data/home`（= `/root`，家目录） | ✅ 保留 | ❌ 丢 |
-| `/data/workspace` | ✅ 保留 | ❌ 丢 |
-| `/data/services/*.sh` | ✅ 保留 | ❌ 丢（重启后不会自动跑） |
-| `/data/ssh`（host key / SSH 指纹） | ✅ 指纹不变 | ❌ 每次重启指纹都变（除非运维设了 `HOST_KEY_B64`） |
-
-两种模式下都一样：`/`、`/usr`、`/etc`、`/var`、`/tmp` 属于 rootfs，
-**重建容器后一定重置为镜像初始状态**（`persist` 模式下也只是因为它在 `/data/rootfs` 上才得以保留）。
-
-> `ephemeral` 模式的含义：容器每次启动都从镜像里的 tarball 重新解包（约 3–8 秒），跑起来和 `persist` 一模一样，
-> 只是**什么都不跨重启**。要长期保留的东西必须放在容器外面（写进镜像，或由运维做外部快照/对象存储同步）。
+> 记住一条：**要留下的东西都放 `/data`**。`apk add` 的包天然在 `/data/rootfs` 里，所以持久。
 
 ## 3. 装软件
 
 ```bash
 apk update
-apk add --no-cache <包名>        # 装在 /data/rootfs 里
+apk add --no-cache <包名>        # 装在 /data/rootfs 里，重建不丢
 ```
-
-- `persist` 模式：装完就一直在，重建容器也在
-- `ephemeral` 模式：**只在本次容器生命周期内有效**，重启即丢。要让包长期存在，
-  得让运维把包写进镜像（`Dockerfile` 的 `GUEST_PACKAGES` 或自备 `GUEST_TARBALL`）
 - 仓库：`/etc/apk/repositories`（v3.21 main + community）
 - Python：`apk add python3 py3-pip`，pip 建议 `pip install --user`（落到 /root/.local，持久）
 - Node：`apk add nodejs npm`；`npm i -g` 会装到 `/usr/local`（在 rootfs 里，持久）
@@ -100,9 +89,7 @@ ps -o pid,ppid,comm,args | grep services                # 哪些在跑（能看�
 ## 5. SSH 与认证
 
 - sshd 由容器 supervisor 拉起来，公钥在 `/root/.ssh/authorized_keys`（= `/data/home/.ssh/authorized_keys`）
-- 主机密钥在 `/data/ssh/`（`persist` 模式重建后指纹不变；`ephemeral` 模式每次启动重新生成，
-  客户端会报 `REMOTE HOST IDENTIFICATION HAS CHANGED`，临时可用
-  `-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null`）
+- 主机密钥在 `/data/ssh/`，所以重建后客户端指纹不变
 - 追加公钥：直接编辑 `/root/.ssh/authorized_keys`，或让运维改容器环境变量 `SSH_AUTHORIZED_KEYS`
 - 当前环境**只允许公钥登录**，没有密码登录
 
@@ -130,8 +117,6 @@ df -h /data        # 唯一可信答案（总容量 / 已用 / 剩余）
 du -sh /data/* | sort -h | tail -5
 ```
 
-- `ephemeral` 模式：`/data` 落在容器的临时层上，容量由平台给（Render 免费档约 200+ GB 可用，
-  但**重启即清空**），`df -h /data` 看得到，别把它当保险
 - Railway：Free 0.5 GB（实得约 433 MB）、Hobby 5 GB、Pro 50 GB（可自助扩到 1 TB）
 - Docker / VPS / Proxmox：你 `-v` 挂多大就有多大（10 GB、100 GB 都行）
 - K8s：PVC 请求多大就多大
@@ -161,13 +146,11 @@ du -sh /data/* | sort -h | tail -5                        # 看谁最大
 ## 9. 给 AI 助手的行动建议
 
 1. 动手前先跑第 1 节的探测命令，确认是 proot guest，不要假设有 systemd
-2. 再跑 `cat /data/.anyroot-mode`：**`ephemeral` 下不要向用户承诺任何持久化**，装包/写文件都只是本次有效
-3. 需要跨重启存在的东西：写进镜像（找运维），或明确告诉用户「这里会丢」
-4. 需要常驻的东西 → 写 `/data/services/*.sh`（前台），不要尝试装 init
-5. 装软件用 `apk`；`persist` 模式下它天然持久，`ephemeral` 模式下它本次有效
-6. 数据、配置、脚本一律放 `/data`（home / workspace / services）
-7. 增删改 `/data/services/` 内的脚本约 5 秒后自动生效，**不需要重新部署**；只有改环境变量/镜像才需要
-8. 判断持久化是否真的生效：重启容器 / 重新部署后再检查一次文件与 `apk info`
+2. 需要常驻的东西 → 写 `/data/services/*.sh`（前台），不要尝试装 init
+3. 装软件用 `apk`，装完确认它在 `/data/rootfs` 里（本来就是）
+4. 数据、配置、脚本一律放 `/data`（home / workspace / services）
+5. 增删改 `/data/services/` 内的脚本约 5 秒后自动生效，**不需要重新部署**；只有改环境变量/镜像才需要
+6. 判断持久化是否真的生效：`docker restart` / 重新部署后再检查一次文件与 `apk info`
 
 ---
 

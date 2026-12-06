@@ -46,8 +46,6 @@ case "$MODE" in
   *) die "MODE=$MODE 无效（可选 auto | persist | ephemeral）" ;;
 esac
 export EFFECTIVE_MODE MODE
-# guest 里靠这个文件判断当前模式（readme 会明确告诉人类/AI 先看它）
-printf '%s\n' "$EFFECTIVE_MODE" > "$VOLUME_DIR/.anyroot-mode" 2>/dev/null || true
 
 if [ "$EFFECTIVE_MODE" = "ephemeral" ]; then
   log "=============================================================="

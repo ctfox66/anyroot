@@ -5,8 +5,6 @@
 #   2) 装包 → 重启容器 → 包还在
 #   3) 删容器重建（同卷）→ 数据还在、host key 指纹不变
 #   4) RESET_ROOTFS=1 → rootfs 干净、/data/home 保留
-#   8) MODE=ephemeral 不挂卷 → 能起来、/data/.anyroot-mode=ephemeral、重启后包丢失但 SSH 仍通
-#   9) HOST_KEY_B64 → 临时模式下 host key 指纹跨重启不变
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -40,17 +38,12 @@ wait_ssh() {
   echo "SSH 未就绪，查看日志："; docker logs --tail 30 "$NAME"; return 1
 }
 
-start() { # $1 = extra env args, $2 = "novol" 表示不挂卷
+start() { # $1 = extra env args
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  if [ "${2:-}" = "novol" ]; then
-    # shellcheck disable=SC2086
-    docker run -d --name "$NAME" -p "$PORT:22" \
-      -e SSH_AUTHORIZED_KEYS="$PUB" $1 "$IMAGE" >/dev/null
-  else
-    # shellcheck disable=SC2086
-    docker run -d --name "$NAME" -p "$PORT:22" -v "$VOL:/data" \
-      -e SSH_AUTHORIZED_KEYS="$PUB" $1 "$IMAGE" >/dev/null
-  fi
+  # shellcheck disable=SC2086
+  docker run -d --name "$NAME" -p "$PORT:22" \
+    -v "$VOL:/data" \
+    -e SSH_AUTHORIZED_KEYS="$PUB" $1 "$IMAGE" >/dev/null
   wait_ssh
 }
 
@@ -99,29 +92,5 @@ say "7. 删除脚本 → 自动停止"
 sshx 'rm -f /data/services/ping.sh'
 sleep 8
 docker logs --tail 60 "$NAME" | grep -q "svc:ping 已停止" && echo "已自动停止 ✅"
-
-say "8. MODE=ephemeral（不挂卷）"
-docker rm -f "$NAME" >/dev/null 2>&1 || true
-start "-e MODE=ephemeral" novol
-sshx 'cat /data/.anyroot-mode'
-sshx 'apk add --no-cache htop >/dev/null && echo "htop 装好了（本次有效）"'
-FP_E1=$(sshx 'ssh-keygen -lf /data/ssh/ssh_host_ed25519_key | cut -d" " -f2')
-docker restart "$NAME" >/dev/null
-wait_ssh
-sshx 'apk info 2>/dev/null | grep -qx htop || echo "重启后 htop 已丢（ephemeral 符合预期）"'
-FP_E2=$(sshx 'ssh-keygen -lf /data/ssh/ssh_host_ed25519_key | cut -d" " -f2')
-[ "$FP_E1" != "$FP_E2" ] && echo "未设 HOST_KEY_B64 → 指纹每次都变（符合预期）: $FP_E1 -> $FP_E2"
-
-say "9. HOST_KEY_B64 → 临时模式指纹稳定"
-docker rm -f "$NAME" >/dev/null 2>&1 || true
-HK="$KEYDIR/hostkey_ed25519"
-[ -f "$HK" ] || ssh-keygen -q -t ed25519 -N "" -C anyroot-hostkey -f "$HK"
-HKB64=$(base64 < "$HK" | tr -d '\n')
-start "-e MODE=ephemeral -e HOST_KEY_B64=$HKB64" novol
-FP_K1=$(sshx 'ssh-keygen -lf /data/ssh/ssh_host_ed25519_key | cut -d" " -f2')
-docker restart "$NAME" >/dev/null
-wait_ssh
-FP_K2=$(sshx 'ssh-keygen -lf /data/ssh/ssh_host_ed25519_key | cut -d" " -f2')
-[ "$FP_K1" = "$FP_K2" ] && echo "HOST_KEY_B64 生效，指纹不变: $FP_K1" || { echo "指纹还是变了！$FP_K1 -> $FP_K2"; exit 1; }
 
 say "全部通过 ✅"

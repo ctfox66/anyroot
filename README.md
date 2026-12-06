@@ -2,15 +2,6 @@
 
 把**完整 Linux 用户空间**放进持久卷，容器怎么重建都不丢 —— 通过 Cloudflare Tunnel 直连 SSH，不需要开放任何入站端口、不需要任何特权。
 
-同一镜像支持两种模式（`MODE=auto|persist|ephemeral`）：
-
-| 模式 | 场景 | 行为 |
-|---|---|---|
-| `persist` | 有持久卷（Docker 卷 / Railway 卷 / PVC / bind mount） | 引导产物落在 `/data`，重建不丢 |
-| `ephemeral` | 无持久卷（Render 免费档、Cloud Run 等） | 每次启动重新解包 rootfs，跑起来一样，但重启即重置 |
-
-`auto`（默认）用「`/data` 与 `/` 是否同一设备」做启发式判断；判断结果写在 `/data/.anyroot-mode`，guest 里 `cat` 一下就知道。
-
 ```
 你的设备 ──► Cloudflare 边缘 ──► cloudflared（容器内，出站 443）
                                       └─► 127.0.0.1:22 ──► proot guest sshd（/data/rootfs）
@@ -69,74 +60,6 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 ```
 
 > 目前该 hostname 没有套 Access 策略（Cloudflare 隧道 + 仅公钥登录）。需要身份认证时可加一个 Access SSH 应用 + 策略。
-
-### 当前 Render 实例（免费档，`ephemeral`）
-
-| 项 | 值 |
-|---|---|
-| 服务 | `anyroot` `srv-dcac3tou01pc73ck897g`（`ghcr.io/ctfox66/anyroot:latest`，free，singapore） |
-| URL | `https://anyroot.onrender.com`（`/healthz` 恒 200） |
-| Cloudflare tunnel | `render-anyroot` `7aba28f0-a993-44c2-98b4-9271a52aa3fc`，ingress：`anyroot-render.ctfox.qzz.io → ssh://localhost:22` |
-| 环境变量 | `MODE=ephemeral`、`CF_TUNNEL_TOKEN`、`SSH_AUTHORIZED_KEYS` |
-| 登录 | `ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@anyroot-render.ctfox.qzz.io` |
-
-> 这是**演示性质**的实例：无持久盘，重启即回出厂；免费档 15 分钟无 HTTP 流量会 spin down。
-
-## 部署到 Render（免费档 ⇒ `ephemeral` 模式）
-
-实测（Render free：0.1 CPU / 512 MB / singapore，2026-12）：
-
-| 项目 | 结果 |
-|---|---|
-| 引导 → guest sshd 监听 | **约 11 秒**（解包 3 秒） |
-| 部署到 live | **约 16 秒** |
-| `ghcr.io/ctfox66/anyroot:latest` 拉取 | 正常（公共镜像，无需 registry 凭据） |
-| proot / ptrace | ✅ 可用，`ssh-keygen` 与 `sshd` 都在 proot 里正常跑 |
-| 持久盘 | ❌ 免费档不能挂盘（`$7/月` Starter 起才有） |
-
-三个必须知道的点：
-
-1. **`MODE` 要显式设成 `ephemeral`**。Render 上 `/data` 是独立设备（`df` 能看到 200+ GB），
-   `auto` 会据此判定 `persist` —— 但它在部署/重启后就丢。设备号无法区分「真持久卷」和「平台的独立临时挂载」。
-2. **端口**：Render 要求 web service 先绑一个 HTTP 端口，镜像里的 nginx 默认 `listen ${PORT:-80}`
-   （Render 注入 `PORT=10000`），`/healthz` 恒 200。没有它部署会以 `No open ports detected` 失败。
-3. **Render 沙箱没有 `CAP_MKNOD`**：早期镜像会在 `tar` 解包 `/dev/null` 处直接失败。镜像已排除 `/dev` 设备节点，
-   而 `guest-run` 本来就用 `-b /dev` 绑宿主 `/dev`，所以没有任何损失。
-
-免费档的固有代价（模式解决不了）：
-
-- 15 分钟没有 HTTP 入站就 spin down → 下次冷启动重新解包，**一切回出厂**。
-  用 Cloudflare Worker / cron 定时打 `https://<service>.onrender.com/healthz` 即可压住。
-- 750 instance hours/月：24/7 保活 = 744h（31 天），几乎没余量，超了会把**所有**免费服务停到月初。
-- Render 可能随时重启免费实例 —— `ephemeral` 下等于随时回出厂；要固定 SSH 指纹就设 `HOST_KEY_B64`。
-
-`render.yaml`（Blueprint，按 Render 语法）：
-
-```yaml
-services:
-  - type: web
-    name: anyroot
-    runtime: image
-    image:
-      url: ghcr.io/ctfox66/anyroot:latest
-    plan: free
-    region: singapore
-    envVars:
-      - key: MODE
-        value: ephemeral
-      - key: CF_TUNNEL_TOKEN      # 隧道 token（隧道 ingress: ssh://localhost:22）
-        sync: false
-      - key: SSH_AUTHORIZED_KEYS  # 你的公钥
-        sync: false
-      - key: HOST_KEY_B64         # 可选：固定 host key，让指纹跨重启不变
-        sync: false
-```
-
-登录（客户端需 `cloudflared`）：
-
-```bash
-ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@<你的隧道域名>
-```
 
 ## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
 
@@ -198,9 +121,6 @@ chmod +x /data/services/10-myapp.sh
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `MODE` | `auto` | `auto` / `persist` / `ephemeral`，见上文两种模式 |
-| `HOST_KEY_B64` | 空 | 可选：base64 的 ed25519 私钥。设了则 host key 固定，`ephemeral` 模式下指纹也稳定 |
-| `HTTP_PORT` | `${PORT:-80}` | 宿主层 nginx 监听端口（`off` 关闭）；平台端口探测靠它 |
 | `VOLUME_DIR` | `/data` | 持久卷挂载点 |
 | `GUEST_DIR` | `$VOLUME_DIR/rootfs` | guest 发行版位置 |
 | `GUEST_TARBALL` | `/opt/guest-rootfs.tar.gz` | 镜像内置 rootfs 包（可换成自备的） |
@@ -238,8 +158,6 @@ docker exec -it box /bin/sh                         # 纯宿主层（cloudflared
 - **host key 持久化**：在 `/data/ssh`，重建、`RESET_ROOTFS` 后指纹都不变
 - **authorized_keys 去重**：环境变量 + 文件合并去重，永不为空时告警
 - **进程守护**：cloudflared 挂 → 指数退避重启；guest sshd 连续失败 5 次 → 容器退出交给平台重启
-- **双模式**：`MODE=auto|persist|ephemeral`，同一镜像既能有卷部署也能无卷部署；结果写 `/data/.anyroot-mode` 供 guest 自查
-- **解包跳过 `/dev` 设备节点**：非特权平台（无 `CAP_MKNOD`）不会因 `mknod` 中止引导
 - **proot 用 `-r` 而非 `-R`**：`-R` 会把宿主 `$HOME` 绑到 guest 的 `/root`，导致读到宿主文件（公钥串号 / 越权），已规避
 
 ## 构建注意（踩过的坑）
@@ -266,7 +184,6 @@ entrypoint.sh           # 卷校验 → 解包 → SSH 材料 → supervise
 supervise.sh            # cloudflared + guest sshd 守护
 guest-run               # proot 包装（执行 guest 内命令）
 guest-shell             # 交互进 guest
-guest/nginx.conf        # 宿主层 nginx（端口保活 / 静态托管 $VOLUME_DIR/www）
 guest/sshd_config       # guest 内 sshd 配置
 guest/motd              # 登录欢迎语
 tests/smoke.sh          # 冒烟测试（重启/重建/重置三重持久化）
