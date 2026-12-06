@@ -5,8 +5,9 @@
 #       Cloady: 发布在 app 自己的 IPv6 地址上，页面显示 host 和 port
 #       本机  : docker compose up 后直接 ssh -p 22 root@127.0.0.1
 #   · data:/data —— 唯一真相（rootfs / home / workspace / ssh / services）
-#   · cpus / mem_limit —— 显式声明资源，平台按"声明值 × scale"计费
-#       下面 0.4 CPU + 1200 MB 再乘 scale 0.5 = 0.2 CPU / 600 MB
+#   · deploy.resources.limits —— 显式声明资源，平台按“声明值 × scale”计费
+#       下面 0.4 CPU + 1200M 再乘 scale 0.5 = 0.2 CPU / 600 MB
+#       用 deploy.resources 而不是 cpus/mem_limit：Cloady 只认前者
 #
 # 变量（都可省略）: SSH_AUTHORIZED_KEYS / CF_TUNNEL_TOKEN / RESET_ROOTFS
 # ---------------------------------------------------------------------------
@@ -21,9 +22,12 @@ services:
       SSH_AUTHORIZED_KEYS: ${SSH_AUTHORIZED_KEYS:-}
       CF_TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
       RESET_ROOTFS: ${RESET_ROOTFS:-0}
-    cpus: 0.4
-    mem_limit: 1200m
     init: true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.4"
+          memory: 1200M
     stop_grace_period: 20s
     restart: unless-stopped
 
