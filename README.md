@@ -61,6 +61,33 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfo
 
 > 目前该 hostname 没有套 Access 策略（Cloudflare 隧道 + 仅公钥登录）。需要身份认证时可加一个 Access SSH 应用 + 策略。
 
+## 当前线上实例（Cloady · 独立 IPv6 直连 SSH）
+
+平台：[cloady.com](https://cloady.com)（K8s，容器 `Seccomp: 0` 无 seccomp 过滤 → proot 的 ptrace 可用）。
+部署源：本仓库 `main` 分支，Cloady 用仓库根的 `Dockerfile` 构建，`docker-compose.yml` 描述端口与卷。
+
+| 项 | 值 |
+|---|---|
+| 应用 | `anyroot` / workspace `diana-sari` / region `eu1` / production |
+| 资源 | compose 声明 0.4 CPU + 1200 MB，`scale 0.5×` → 0.2 CPU / 600 MB；卷 `data` = 1 GB |
+| 额度 | 塞进免费档（0.5 vCPU / 1 GB / 5 GB 合计） |
+| 端口 | 只发布 `22/tcp`（原始 TCP，Cloady 只给 IPv6）——**不需要 web 端口**，因此不触发 HTTP 就绪检查 |
+| 持久化 | 卷 `data` → `/data`（rootfs / home / workspace / ssh / services 全在卷上） |
+
+连接方式（客户端要有 IPv6；host / port 见 app 页面或 API `getAppServices` 的 `endpoints[].url`）：
+
+```bash
+ssh -p <port> root@<app 的 IPv6>
+# Cloady 也自带 Terminal / SFTP（进 /data），可用作应急通道
+docker compose up -d            # 本机跑同一份 compose（22 直接对宿主机）
+```
+
+注意：
+
+- 免费档 **7 天无流量会被暂停**（按流量算，不算请求数）；要常在线得绑卡升付费。
+- 想加 Cloudflare Tunnel 也行：给应用加变量 `CF_TUNNEL_TOKEN` 即可，与 22 端口并存。
+- 平台的 `Terminal` 进的是宿主层（能看到 `cloudflared` / `proot`），进 guest 用 `/usr/local/bin/guest-shell`。
+
 ## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
 
 1. Zero Trust → Networks → Tunnels → 新建 tunnel（Cloudflared 类型），复制 **token**
