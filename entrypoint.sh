@@ -103,7 +103,7 @@ if [ -f /opt/motd ]; then
   motd_cur=""
   [ -f "$GUEST_DIR/etc/motd" ] && motd_cur=$(sha256sum "$GUEST_DIR/etc/motd" | cut -d' ' -f1)
   motd_last=$(cat "$MOTD_LAST" 2>/dev/null || true)
-  if [ -z "$motd_cur" ] || [ "$motd_cur" = "$motd_last" ]; then
+  if [ ! -f "$MOTD_LAST" ] || [ -z "$motd_cur" ] || [ "$motd_cur" = "$motd_last" ]; then
     if [ "$motd_cur" != "$motd_new" ]; then
       cp -f /opt/motd "$GUEST_DIR/etc/motd"
       log "已更新 /etc/motd（提示：详见 /root/readme.md）"
