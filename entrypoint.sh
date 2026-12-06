@@ -17,6 +17,8 @@ RESET_ROOTFS="${RESET_ROOTFS:-0}"
 GUEST_TARBALL="${GUEST_TARBALL:-/opt/guest-rootfs.tar.gz}"
 SSH_AUTHORIZED_KEYS="${SSH_AUTHORIZED_KEYS:-}"
 AUTHORIZED_KEYS_FILE="${AUTHORIZED_KEYS_FILE:-}"
+MODE="${MODE:-auto}"                      # auto | persist | ephemeral
+HOST_KEY_B64="${HOST_KEY_B64:-}"          # 可选：base64 的 ed25519 私钥（临时模式下指纹稳定）
 
 log() { echo "[entrypoint] $*"; }
 die() { echo "[entrypoint][FATAL] $*" >&2; exit 1; }
@@ -26,12 +28,38 @@ export VOLUME_DIR GUEST_DIR SSH_PORT
 
 mkdir -p "$VOLUME_DIR" || die "无法创建 $VOLUME_DIR"
 
-# ---- 1. 卷校验 ------------------------------------------------------------
+# ---- 1. 模式判定 + 卷校验 -------------------------------------------------
+#  auto     ：设备号与 / 不同 → persist；否则 → ephemeral（含提示）
+#  persist  ：用户显式声明有持久卷，不拿设备号否决（bind mount / hostPath 同设备很正常）
+#  ephemeral：用户显式声明无持久卷，每次启动重新引导
 touch "$VOLUME_DIR/.write-test" 2>/dev/null || die "$VOLUME_DIR 不可写（检查卷是否挂载、权限是否正确）"
 rm -f "$VOLUME_DIR/.write-test"
 
-if [ "$(stat -c %d "$VOLUME_DIR")" = "$(stat -c %d /)" ]; then
-  log "警告: $VOLUME_DIR 与根文件系统同一设备，看起来不是挂载卷 —— 数据会在重建时丢失！"
+if [ "$(stat -c %d "$VOLUME_DIR")" = "$(stat -c %d /)" ]; then SAME_DEV=1; else SAME_DEV=0; fi
+
+case "$MODE" in
+  auto)
+    if [ "$SAME_DEV" = "1" ]; then EFFECTIVE_MODE=ephemeral; else EFFECTIVE_MODE=persist; fi
+    ;;
+  persist)   EFFECTIVE_MODE=persist ;;
+  ephemeral) EFFECTIVE_MODE=ephemeral ;;
+  *) die "MODE=$MODE 无效（可选 auto | persist | ephemeral）" ;;
+esac
+export EFFECTIVE_MODE MODE
+
+if [ "$EFFECTIVE_MODE" = "ephemeral" ]; then
+  log "=============================================================="
+  log " 临时模式（ephemeral）：$VOLUME_DIR 与根文件系统同设备，未挂持久卷"
+  log " → 每次启动/重启/重部署会丢："
+  log "   rootfs 里 apk 装的包、$GUEST_HOME、$WORKSPACE、$VOLUME_DIR/services、SSH host key"
+  log " → 想要固定指纹：设 HOST_KEY_B64（base64 的 ed25519 私钥）"
+  log " → 想声明自己其实有持久卷（bind mount / hostPath）：设 MODE=persist"
+  log "=============================================================="
+else
+  if [ "$SAME_DEV" = "1" ]; then
+    log "提示: MODE=persist 但 $VOLUME_DIR 与 / 同设备 —— 确认它是 bind mount / hostPath，否则数据会丢"
+  fi
+  log "持久模式（persist）：引导产物落在 $VOLUME_DIR"
 fi
 
 mkdir -p "$GUEST_HOME" "$WORKSPACE"
@@ -47,7 +75,9 @@ if [ ! -f "$GUEST_DIR/etc/os-release" ]; then
   log "首次启动：解包 rootfs（$GUEST_TARBALL）到 $GUEST_DIR"
   [ -f "$GUEST_TARBALL" ] || die "找不到 guest rootfs 包: $GUEST_TARBALL"
   mkdir -p "$GUEST_DIR"
-  tar xzf "$GUEST_TARBALL" -C "$GUEST_DIR"
+  # 跳过 /dev 下的设备节点：非特权平台（Render 等）没有 CAP_MKNOD，mknod 会直接中止解包；
+  # 反正 guest-run 已经 `-b /dev` 把宿主 /dev 绑进 guest，rootfs 里的节点本来也用不上
+  tar xzf "$GUEST_TARBALL" -C "$GUEST_DIR" --exclude='./dev/*' --exclude='dev/*'
   cp -f /opt/guest-rootfs.version "$VOLUME_DIR/.guest-version" 2>/dev/null || true
   log "解包完成: $(cat "$GUEST_DIR/etc/alpine-release" 2>/dev/null || echo unknown)"
 else
@@ -86,6 +116,20 @@ fi
 
 mkdir -p "$VOLUME_DIR/ssh"
 chmod 700 "$VOLUME_DIR/ssh"
+
+# 可选：自带 host key（base64 的 ed25519 私钥）—— 临时模式下也能指纹稳定
+if [ -n "$HOST_KEY_B64" ] && [ ! -f "$VOLUME_DIR/ssh/ssh_host_ed25519_key" ]; then
+  log "使用 HOST_KEY_B64 写入 ed25519 host key"
+  if printf '%s' "$HOST_KEY_B64" | tr -d ' \n\r' | base64 -d > "$VOLUME_DIR/ssh/ssh_host_ed25519_key" 2>/dev/null \
+     && chmod 600 "$VOLUME_DIR/ssh/ssh_host_ed25519_key" \
+     && /usr/local/bin/guest-run ssh-keygen -y -f /data/ssh/ssh_host_ed25519_key >/dev/null 2>&1; then
+    log "HOST_KEY_B64 已生效（指纹跨重启稳定）"
+  else
+    rm -f "$VOLUME_DIR/ssh/ssh_host_ed25519_key"
+    log "警告: HOST_KEY_B64 不是合法的 ed25519 私钥（base64 编码），回退到随机生成"
+  fi
+fi
+
 if [ ! -f "$VOLUME_DIR/ssh/ssh_host_ed25519_key" ]; then
   log "生成 SSH host key 到 $VOLUME_DIR/ssh（重建/重置后指纹不变）"
   /usr/local/bin/guest-run ssh-keygen -q -t ed25519 -N "" -C "anyroot" -f /data/ssh/ssh_host_ed25519_key

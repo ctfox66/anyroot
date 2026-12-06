@@ -31,10 +31,12 @@ RUN mkdir -p /guest/etc/apk/keys \
 
 COPY guest/sshd_config /guest/etc/ssh/sshd_config
 COPY guest/motd /guest/etc/motd
+# 打包时排除 /dev 下的设备节点：非特权平台（Render 等）没有 CAP_MKNOD，
+# 解包会因 mknod 失败中止；guest-run 里已 `-b /dev` 把宿主 /dev 绑进 guest
 RUN printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /guest/etc/resolv.conf \
  && ln -snf /usr/share/zoneinfo/Asia/Shanghai /guest/etc/localtime \
  && echo "Asia/Shanghai" > /guest/etc/timezone \
- && tar czf /guest-rootfs.tar.gz -C /guest . \
+ && tar czf /guest-rootfs.tar.gz -C /guest --exclude='./dev/*' . \
  && ls -lh /guest-rootfs.tar.gz
 
 # ---------------------------- stage 2: host --------------------------------
@@ -71,7 +73,8 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/supervise.sh \
 ENV VOLUME_DIR=/data \
     GUEST_DIR=/data/rootfs \
     SSH_PORT=22 \
-    RESET_ROOTFS=0
+    RESET_ROOTFS=0 \
+    MODE=auto
 
 EXPOSE 22
 VOLUME ["/data"]
