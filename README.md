@@ -36,51 +36,51 @@ ssh -p 2222 root@127.0.0.1
 - CI：`.github/workflows/build.yml` → buildx 构建 `linux/amd64,linux/arm64`，推 `ghcr.io/ctfox66/anyroot:{latest,sha-xxxx}`
 - 镜像包已设为 **public**，可被 Railway / 任何平台匿名拉取
 
-## 当前线上实例（Railway + Cloudflare Tunnel）
+## 部署示例：Railway + Cloudflare Tunnel
 
-| 项 | 值 |
+| 项 | 参考配置 |
 |---|---|
-| Railway 项目 | `anyroot` `7291b4f1-3d86-4a51-ab4d-096114c6897a` |
-| 服务 | `anyroot` `aa3c82a5-42b9-4f54-bb5f-26a9ce971723`（镜像 `ghcr.io/ctfox66/anyroot:latest`） |
-| 卷 | `anyroot-volume` → `/data`，asia-southeast1（433 MB 可用） |
-| 限额 | 0.4 GB 内存 / 0.5 vCPU，Free 档强制 `sleepApplication=true` |
-| 入站端口 | **无**（TCP Proxy 已删除，只走 Tunnel） |
-| Cloudflare tunnel | `railway-anyroot` `557b8a99-a06d-413f-93ba-bc34e18a2db3`，healthy，ingress：`ssh-anyroot.ctfox.qzz.io → ssh://localhost:22` |
-| token | 只存在于 Railway 变量 `CF_TUNNEL_TOKEN` |
+| 镜像 | `ghcr.io/ctfox66/anyroot:latest` |
+| 卷 | 持久卷挂载至 `/data`（Free 档约 0.5 GB） |
+| 限额 | 如 Free 档 0.4 GB 内存 / 0.5 vCPU（强制 `sleepApplication=true`） |
+| 入站端口 | **无**（不需开 TCP Proxy，仅走出站 Tunnel） |
+| Cloudflare Tunnel | ingress：`ssh-anyroot.example.com → ssh://localhost:22` |
+| 环境变量 | `CF_TUNNEL_TOKEN`（必填）、`SSH_AUTHORIZED_KEYS` |
 
 连接方式（客户端需要有 `cloudflared`）：
 
 ```bash
-ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.ctfox.qzz.io
+ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh-anyroot.example.com
 # 或写进 ~/.ssh/config：
 # Host anyroot
-#   HostName ssh-anyroot.ctfox.qzz.io
+#   HostName ssh-anyroot.example.com
 #   User root
 #   ProxyCommand cloudflared access ssh --hostname %h
 ```
 
-> 目前该 hostname 没有套 Access 策略（Cloudflare 隧道 + 仅公钥登录）。需要身份认证时可加一个 Access SSH 应用 + 策略。
+> 建议在 Cloudflare Zero Trust 中为该 SSH hostname 配置 Access 应用与访问策略，在公钥登录之外增加一层身份认证。
 
-## 当前线上实例（Cloady · 独立 IPv6 直连 SSH）
+## 部署示例：Cloady（独立 IPv6 直连 SSH）
 
 平台：[cloady.com](https://cloady.com)（K8s，容器 `Seccomp: 0` 无 seccomp 过滤 → proot 的 ptrace 可用）。
 部署源：本仓库 `main` 分支，Cloady 用仓库根的 `Dockerfile` 构建，`docker-compose.yml` 描述端口与卷。
 
-| 项 | 值 |
+| 项 | 参考配置 |
 |---|---|
-| 应用 | `anyroot` / workspace `diana-sari` / region `eu1` / production |
-| 地址 | `anyroot-reoa7vul-diana-sari.cloady.io` → `2a02:c207:2372:3753::c10a:1`（**只有 AAAA**） |
-| SSH | `ssh -p 22 root@anyroot-reoa7vul-diana-sari.cloady.io`（客户端必须能出 IPv6） |
+| 应用 | `anyroot` / workspace `<workspace>` / region `eu1` / production |
+| 地址 | `<app>-<id>-<workspace>.cloady.io` → 平台分配的独立 IPv6（**只有 AAAA**） |
+| SSH | `ssh -p 22 root@<app>-<id>-<workspace>.cloady.io`（客户端必须能出 IPv6） |
 | 资源 | compose 声明 0.4 CPU + 1200 MB，`scale 0.5×` → 0.2 CPU / 586 MB；卷 `data` = 1 GB |
-| 额度 | 塞进免费档（工作区合计 0.5 vCPU / 1 GB / 5 GB） |
+| 额度 | 可塞进免费档（工作区合计 0.5 vCPU / 1 GB / 5 GB） |
 | 端口 | `22/tcp`（原始 TCP，只给 IPv6）+ `80`（`healthd` 保活，任何路径回 200） |
 | 持久化 | 卷 `data` → `/data`（ext4，rootfs / home / workspace / ssh / services 全在卷上） |
-| API | workspace `diana-sari`，`GET /api/workspaces/diana-sari/apps/anyroot/status?env=production&region=eu1` 里的 `ipv6` 就是 SSH 目标 |
+| 状态查询 | `GET /api/workspaces/<workspace>/apps/<app>/status?env=production&region=eu1` 返回的 `ipv6` 即为 SSH 目标 |
 
 部署/重部署（改代码推 `main` 后）：
 
 ```bash
-gh api -X POST /api/workspaces/diana-sari/apps/anyroot/deploy   # 或 CLI: cloady deploy
+# 通过平台 API 或 CLI 触发部署：
+cloady deploy
 ```
 
 注意（踩过的坑）：
@@ -89,7 +89,7 @@ gh api -X POST /api/workspaces/diana-sari/apps/anyroot/deploy   # 或 CLI: cload
   所以 compose 里同时发布 `80` 并让 `healthd` 回 200——这不只是满足“部署就绪”，也是让 `22` 的 IPv6 真正可达的前提。
 - 平台自带的 TCP 探活每几秒连一次 22 并立刻断开，日志里会不断出现 `Connection closed by 10.42.x.x`，属正常噪声。
 - 免费档 **7 天无流量会被暂停**（按流量算，不算请求数）；要常在线得绑卡升付费。
-- 平台的 `Terminal` 进的是宿主屋（能看到 `cloudflared` / `proot`），进 guest 用 `/usr/local/bin/guest-shell`。
+- 平台的 `Terminal` 进的是宿主层（能看到 `cloudflared` / `proot`），进 guest 用 `/usr/local/bin/guest-shell`。
 - 想加 Cloudflare Tunnel 也行：给应用加变量 `CF_TUNNEL_TOKEN` 即可，与 22 端口并存（适合 IPv4 客户端）。
 
 ## Cloudflare Tunnel 配置（Dashboard 方式，推荐）
